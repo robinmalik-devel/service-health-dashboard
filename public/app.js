@@ -34,27 +34,29 @@ function change(now, before) {
 
 // ---------- sections ----------
 function renderAttention() {
-  const { range, previousRange, services } = state.summary.worsening;
+  const { range, enoughHistory, services } = state.summary.warnings;
   const box = $('attention');
-  if (!previousRange) {
+  if (!enoughHistory) {
     box.replaceChildren(el('div', { className: 'calm' }, `Too early to say what is getting worse: that needs 14 days of data up to ${day(range.to)}.`));
     return;
   }
-  const weeks = `${span(range)} compared with ${span(previousRange)}`;
   if (!services.length) {
-    box.replaceChildren(el('div', { className: 'calm' }, el('span', { className: 'icon-good', textContent: '✓ ', ariaHidden: 'true' }), `No service got clearly worse: ${weeks}.`));
+    box.replaceChildren(el('div', { className: 'calm' }, el('span', { className: 'icon-good', textContent: '✓ ', ariaHidden: 'true' }), `No service was clearly worse than normal in the week ${span(range)}.`));
     return;
   }
   box.replaceChildren(...services.map((s) => {
     const facts = [];
-    if (s.reasons.includes('error_rate')) facts.push(`Error rate went from ${percent(s.previous.errorRate)} to ${percent(s.current.errorRate)}.`);
-    if (s.reasons.includes('latency')) facts.push(`Average daily p95 latency went from ${ms(s.previous.avgDailyP95Ms)} to ${ms(s.current.avgDailyP95Ms)}.`);
+    if (s.reasons.includes('error_rate')) facts.push(`Error rate is ${percent(s.current.errorRate)}, normally ${percent(s.normal.errorRate)}.`);
+    if (s.reasons.includes('latency')) facts.push(`Average daily p95 latency is ${ms(s.current.avgDailyP95Ms)}, normally ${ms(s.normal.avgDailyP95Ms)}.`);
+    const headline = s.status === 'getting_worse'
+      ? `${s.service} ${s.since ? `has been getting worse since ${day(s.since)}` : 'is getting worse'}`
+      : `${s.service} is still worse than normal${s.since ? `, since ${day(s.since)}` : ''}`;
     const button = el('button', { type: 'button', textContent: `Look at ${s.service}` });
     button.addEventListener('click', () => selectService(s.service));
     return el('div', { className: 'alert' },
       el('div', {},
-        el('strong', {}, el('span', { className: 'icon-bad', textContent: '▲ ', ariaHidden: 'true' }), `${s.service} ${s.since ? `has been getting worse since ${day(s.since)}` : 'is getting worse'}`),
-        facts.join(' '), el('p', { className: 'muted', textContent: weeks })),
+        el('strong', {}, el('span', { className: 'icon-bad', textContent: '▲ ', ariaHidden: 'true' }), headline),
+        facts.join(' '), el('p', { className: 'muted', textContent: `${span(s.range)} compared with ${span(s.normalRange)}, its last normal week` })),
       ...(state.service === s.service ? [] : [button]));
   }));
 }
@@ -75,7 +77,7 @@ function renderTiles() {
   if (state.service) {
     third = make('p95 latency, daily average', 'avgDailyP95Ms', ms);
   } else {
-    const top = [...services].sort((a, b) => b.current.errors - a.current.errors)[0];
+    const top = [...services].sort((a, b) => (b.current?.errors ?? 0) - (a.current?.errors ?? 0))[0];
     const share = Math.round((top.current.errors / current.errors) * 100);
     third = make('Failed requests', 'errors', count, { note: current.errors ? `${share}% came from ${top.service}` : '' });
   }
@@ -99,7 +101,7 @@ function dailyPoints() {
 function renderCharts() {
   const days = dailyPoints();
   const who = state.service || 'All services';
-  const since = state.summary.worsening.services.find((s) => s.service === state.service)?.since ?? null;
+  const since = state.summary.warnings.services.find((s) => s.service === state.service)?.since ?? null;
   $('trend-title').textContent = `${who}, day by day`;
   $('trend-note').textContent = `All ${days.length} days, with your selected dates shaded. Traffic drops at weekends.`;
 
@@ -131,23 +133,23 @@ function renderCharts() {
 }
 
 function renderServices() {
-  const { services, worsening, range, previousRange } = state.summary;
-  const flagged = worsening.services.map((s) => s.service);
+  const { services, warnings, range, previousRange } = state.summary;
+  const flagged = warnings.services.map((s) => s.service);
   $('table-note').textContent = previousRange
     ? `${span(range)}, with ${span(previousRange)} in grey. Choose a service to filter the page.`
     : `${span(range)}. Choose a service to filter the page.`;
   const cell = (s, field, format) => el('td', {}, orDash(s.current?.[field], format),
     ...(s.previous ? [' ', el('span', { className: 'was', textContent: `was ${orDash(s.previous[field], format)}` })] : []));
   const rank = (s) => (flagged.includes(s.service) ? flagged.indexOf(s.service) : Infinity);
-  const ordered = [...services].sort((a, b) => (rank(a) === rank(b) ? b.current.errorRate - a.current.errorRate : rank(a) - rank(b)));
+  const ordered = [...services].sort((a, b) => (rank(a) === rank(b) ? (b.current?.errorRate ?? 0) - (a.current?.errorRate ?? 0) : rank(a) - rank(b)));
 
   $('services').replaceChildren(
-    el('thead', {}, el('tr', {}, ...['Service', 'Error rate', 'p95 latency', 'Cost', `Week to ${day(worsening.range.to)}`].map((h) => el('th', { scope: 'col', textContent: h })))),
+    el('thead', {}, el('tr', {}, ...['Service', 'Error rate', 'p95 latency', 'Cost', `Week to ${day(warnings.range.to)}`].map((h) => el('th', { scope: 'col', textContent: h })))),
     el('tbody', {}, ...ordered.map((s) => {
       const button = el('button', { type: 'button', textContent: s.service });
       button.addEventListener('click', () => selectService(s.service));
-      const status = !worsening.previousRange ? el('td', { textContent: '–' })
-        : flagged.includes(s.service) ? el('td', {}, el('span', { className: 'icon-bad', textContent: '▲ ', ariaHidden: 'true' }), 'Getting worse')
+      const status = !warnings.enoughHistory ? el('td', { textContent: '–' })
+        : flagged.includes(s.service) ? el('td', {}, el('span', { className: 'icon-bad', textContent: '▲ ', ariaHidden: 'true' }), warnings.services.find((w) => w.service === s.service).status === 'getting_worse' ? 'Getting worse' : 'Still bad')
           : el('td', { textContent: 'Steady' });
       return el('tr', { className: s.service === state.service ? 'selected' : '' }, el('td', {}, button),
         cell(s, 'errorRate', percent), cell(s, 'avgDailyP95Ms', ms), cell(s, 'costUsd', dollars), status);

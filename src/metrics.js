@@ -1,7 +1,7 @@
 // Summary numbers for a date range, compared with the equally long period before it.
 
-const WORSE_BY = 1.5; // flag when a period is this many times worse than the one before
-const DAY_IS_BAD_BY = 1.25; // a day counts as "bad" this far above the service's usual level
+const WORSE_BY = 1.5; // a warning starts when a week is this many times worse than the one before
+const STILL_BAD_BY = 1.25; // and stays until the service is back within this of its last normal week
 
 const sum = (rows, field) => rows.reduce((total, r) => total + (r[field] ?? 0), 0);
 const known = (rows, field) => rows.map((r) => r[field]).filter((v) => v !== null);
@@ -13,12 +13,6 @@ export function addDays(date, days) {
 }
 
 const daysBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
-
-function median(values) {
-  const s = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
 
 const errorRate = (rows) => {
   const requests = sum(rows, 'requests');
@@ -39,21 +33,15 @@ export function summarise(rows) {
   };
 }
 
-// First day of the unbroken run of bad days that ends on the last day, or null.
-function badSince(rows) {
-  const rates = rows.map((r) => (r.requests ? r.errors / r.requests : 0));
-  const latencies = known(rows, 'p95_ms');
-  const usualRate = median(rates);
-  const usualP95 = latencies.length ? median(latencies) : Infinity;
-
-  let since = null;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const bad =
-      rates[i] > usualRate * DAY_IS_BAD_BY || (rows[i].p95_ms ?? 0) > usualP95 * DAY_IS_BAD_BY;
-    if (!bad) break;
-    since = rows[i].date;
-  }
-  return since;
+// First day of the latest unbroken run of days clearly above the normal week, or null.
+function badSince(rows, normal) {
+  const bad = (r) =>
+    (r.requests ? r.errors / r.requests : 0) > normal.errorRate * STILL_BAD_BY ||
+    (r.p95_ms ?? 0) > (normal.avgDailyP95Ms ?? Infinity) * STILL_BAD_BY;
+  let i = rows.findLastIndex(bad);
+  if (i < 0) return null;
+  while (i > 0 && bad(rows[i - 1])) i--;
+  return rows[i].date;
 }
 
 const ratio = (now, before) => (now !== null && before ? now / before : null);
@@ -76,28 +64,64 @@ function comparePeriods(data, from, to) {
   };
 }
 
+const ratios = (now, before) => ({
+  errorRate: ratio(now?.errorRate ?? null, before?.errorRate),
+  latency: ratio(now?.avgDailyP95Ms ?? null, before?.avgDailyP95Ms),
+});
+const largest = (r) => Math.max(r.errorRate ?? 0, r.latency ?? 0);
+
+// Replays the weeks up to `to`. A warning starts when a week is much worse than the one
+// before. From then on the service is held against that last normal week, not the previous
+// week: otherwise a second bad week would look "steady" and silence the warning.
+function openWarning(data, service, to) {
+  let warning = null;
+  for (let end = addDays(data.dates[0], 13); end <= to; end = addDays(end, 1)) {
+    const week = comparePeriods(data, addDays(end, -6), end);
+    const { current, previous } = week.compare(service);
+    if (!current) continue; // no data is not proof of recovery
+
+    const weekOnWeek = largest(ratios(current, previous));
+    if (!warning) {
+      if (weekOnWeek < WORSE_BY) continue;
+      const history = data.rows.filter((r) => r.service === service && r.date <= end);
+      warning = {
+        service,
+        normal: previous,
+        normalRange: week.previousRange,
+        since: badSince(history, previous),
+      };
+    }
+
+    const versusNormal = ratios(current, warning.normal);
+    const reasons = [];
+    if (versusNormal.errorRate >= STILL_BAD_BY) reasons.push('error_rate');
+    if (versusNormal.latency >= STILL_BAD_BY) reasons.push('latency');
+    warning = reasons.length
+      ? {
+          ...warning,
+          status: weekOnWeek >= WORSE_BY ? 'getting_worse' : 'still_bad',
+          reasons,
+          versusNormal,
+          current,
+          range: week.range,
+        }
+      : null;
+  }
+  return warning;
+}
+
 // Always judges whole weeks, whatever range is on screen: single days are too noisy, and
 // comparing Monday with Sunday is unfair. Always covers every service, so that filtering
 // to one cannot hide trouble in another.
-export function findWorsening(data, to) {
-  const { range, previousRange, compare } = comparePeriods(data, addDays(to, -6), to);
-  const services = [];
-  for (const service of previousRange ? data.services : []) {
-    const { current, previous } = compare(service);
-    const errorRateRatio = ratio(current?.errorRate ?? null, previous?.errorRate);
-    const p95Ratio = ratio(current?.avgDailyP95Ms ?? null, previous?.avgDailyP95Ms);
-    const reasons = [];
-    if (errorRateRatio >= WORSE_BY) reasons.push('error_rate');
-    if (p95Ratio >= WORSE_BY) reasons.push('latency');
-    if (!reasons.length) continue;
-    const history = data.rows.filter((r) => r.service === service && r.date <= to);
-    services.push({
-      service, reasons, since: badSince(history), errorRateRatio, p95Ratio, current, previous,
-    });
-  }
-  const worst = (s) => Math.max(s.errorRateRatio ?? 0, s.p95Ratio ?? 0);
-  services.sort((a, b) => worst(b) - worst(a));
-  return { range, previousRange, services };
+export function findWarnings(data, to) {
+  return {
+    range: { from: addDays(to, -6), to },
+    enoughHistory: addDays(to, -13) >= data.dates[0],
+    services: data.services
+      .map((service) => openWarning(data, service, to))
+      .filter(Boolean)
+      .sort((a, b) => largest(b.versusNormal) - largest(a.versusNormal)),
+  };
 }
 
 export function buildSummary(data, { service = null, from, to }) {
@@ -108,6 +132,6 @@ export function buildSummary(data, { service = null, from, to }) {
     previousRange,
     totals: compare(service),
     services: data.services.map((name) => ({ service: name, ...compare(name) })),
-    worsening: findWorsening(data, to),
+    warnings: findWarnings(data, to),
   };
 }

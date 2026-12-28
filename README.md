@@ -33,9 +33,13 @@ The 19 October row looks like a capitalisation slip, but payments-api already ha
 
 ## How "getting worse" is decided
 
-A service is flagged when its error rate or average daily p95 latency over 7 days is at least 1.5 times the 7 days before. Whole weeks are compared because weekend traffic is about half of weekday traffic and single days are noisy. The rule ignores the filters, so narrowing the page never hides a warning.
+A warning starts when a service's error rate or average daily p95 latency over 7 days is at least 1.5 times the 7 days before. It then stays until the service is back within 1.25 times its last normal week, the one before the warning started. Comparing only with the previous week would drop the warning as soon as there were two bad weeks in a row.
 
-Replayed for each morning from 14 to 30 October, it flags only search, first on 24 October. That is three days after the trouble began: fewer false alarms in exchange for a slower warning. The 1.5 threshold was chosen by looking at this one month and should be revisited with more data.
+Whole weeks are compared because weekend traffic is about half of weekday traffic and single days are noisy. The rule ignores the filters, apart from the end date, so narrowing the page never hides a warning.
+
+Replayed for each morning from 14 to 30 October, it flags only search, first on 24 October. That is three days after the trouble began: fewer false alarms in exchange for a slower warning. Both thresholds were chosen by looking at this one month and should be revisited with more data.
+
+Because the average covers 7 days, a warning can take up to a week to clear after a fix. If a service settles at a worse level for good, its warning stays on; a real version would need a way to accept a new normal.
 
 ## Other choices
 

@@ -15,7 +15,7 @@ const get = async (path) => {
   return { status: res.status, body: await res.json() };
 };
 
-const flaggedIn = (body) => body.worsening.services.map((s) => s.service);
+const flaggedIn = (body) => body.warnings.services.map((s) => s.service);
 
 test('summary defaults to the last 7 days against the 7 before', async () => {
   const { body } = await get('/api/summary');
@@ -26,8 +26,10 @@ test('summary defaults to the last 7 days against the 7 before', async () => {
 test('only search is flagged, starting 21 Oct', async () => {
   const { body } = await get('/api/summary');
   assert.deepEqual(flaggedIn(body), ['search']);
-  const [search] = body.worsening.services;
+  const [search] = body.warnings.services;
   assert.deepEqual(search.reasons, ['error_rate', 'latency']);
+  assert.equal(search.status, 'getting_worse');
+  assert.deepEqual(search.normalRange, { from: '2026-10-11', to: '2026-10-17' });
   assert.equal(search.since, '2026-10-21');
   assert.equal((search.current.errorRate * 100).toFixed(2), '2.70');
   assert.equal(Math.round(search.current.avgDailyP95Ms), 1059);
@@ -102,6 +104,6 @@ test('the warning is the same however long the selected range is', async () => {
 
 test('no verdict without 14 days of history', async () => {
   const { body } = await get('/api/summary?to=2026-10-13');
-  assert.equal(body.worsening.previousRange, null);
+  assert.equal(body.warnings.enoughHistory, false);
   assert.deepEqual(flaggedIn(body), []);
 });
