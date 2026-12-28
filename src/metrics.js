@@ -2,6 +2,7 @@
 
 const WORSE_BY = 1.5; // a warning starts when a week is this many times worse than the one before
 const STILL_BAD_BY = 1.25; // and stays until the service is back within this of its last normal week
+const MIN_ERROR_RATE_INCREASE_PP = 0.1; // percentage points; also handles a zero baseline
 
 const sum = (rows, field) => rows.reduce((total, r) => total + (r[field] ?? 0), 0);
 const known = (rows, field) => rows.map((r) => r[field]).filter((v) => v !== null);
@@ -36,7 +37,7 @@ export function summarise(rows) {
 // First day of the latest unbroken run of days clearly above the normal week, or null.
 function badSince(rows, normal) {
   const bad = (r) =>
-    (r.requests ? r.errors / r.requests : 0) > normal.errorRate * STILL_BAD_BY ||
+    rateIsWorse(r.requests ? r.errors / r.requests : 0, normal.errorRate, STILL_BAD_BY) ||
     (r.p95_ms ?? 0) > (normal.avgDailyP95Ms ?? Infinity) * STILL_BAD_BY;
   let i = rows.findLastIndex(bad);
   if (i < 0) return null;
@@ -44,7 +45,24 @@ function badSince(rows, normal) {
   return rows[i].date;
 }
 
-const ratio = (now, before) => (now !== null && before ? now / before : null);
+const ratio = (now, before) =>
+  Number.isFinite(now) && Number.isFinite(before) && before !== 0 ? now / before : null;
+
+function rateIsWorse(now, before, multiplier) {
+  if (now === null || before === null) return false;
+  const increasePp = (now - before) * 100;
+  return increasePp >= MIN_ERROR_RATE_INCREASE_PP && (before === 0 || now >= before * multiplier);
+}
+
+const finitePercentChange = (now, before) =>
+  Number.isFinite(now) && Number.isFinite(before) && before !== 0 ? ((now / before) - 1) * 100 : null;
+
+const difference = (now, before) =>
+  Number.isFinite(now) && Number.isFinite(before) ? now - before : null;
+const percentagePointDifference = (now, before) => {
+  const delta = difference(now, before);
+  return delta === null ? null : delta * 100;
+};
 
 // Compares a date range with the equally long one just before it.
 function comparePeriods(data, from, to) {
@@ -80,9 +98,11 @@ function openWarning(data, service, to) {
     const { current, previous } = week.compare(service);
     if (!current) continue; // no data is not proof of recovery
 
-    const weekOnWeek = largest(ratios(current, previous));
+    const gettingWorse =
+      rateIsWorse(current.errorRate, previous?.errorRate ?? null, WORSE_BY) ||
+      (ratios(current, previous).latency ?? 0) >= WORSE_BY;
     if (!warning) {
-      if (weekOnWeek < WORSE_BY) continue;
+      if (!gettingWorse) continue;
       const history = data.rows.filter((r) => r.service === service && r.date <= end);
       warning = {
         service,
@@ -94,14 +114,20 @@ function openWarning(data, service, to) {
 
     const versusNormal = ratios(current, warning.normal);
     const reasons = [];
-    if (versusNormal.errorRate >= STILL_BAD_BY) reasons.push('error_rate');
+    if (rateIsWorse(current.errorRate, warning.normal.errorRate, STILL_BAD_BY)) reasons.push('error_rate');
     if (versusNormal.latency >= STILL_BAD_BY) reasons.push('latency');
     warning = reasons.length
       ? {
           ...warning,
-          status: weekOnWeek >= WORSE_BY ? 'getting_worse' : 'still_bad',
+          status: gettingWorse ? 'getting_worse' : 'still_bad',
           reasons,
           versusNormal,
+          changes: {
+            errorRatePercentagePoints: percentagePointDifference(current.errorRate, warning.normal.errorRate),
+            errorRatePercent: finitePercentChange(current.errorRate, warning.normal.errorRate),
+            averageDailyP95Ms: difference(current.avgDailyP95Ms, warning.normal.avgDailyP95Ms),
+            averageDailyP95Percent: finitePercentChange(current.avgDailyP95Ms, warning.normal.avgDailyP95Ms),
+          },
           current,
           range: week.range,
         }

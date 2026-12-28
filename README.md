@@ -33,7 +33,7 @@ The 19 October row looks like a capitalisation slip, but payments-api already ha
 
 ## How "getting worse" is decided
 
-A warning starts when a service's error rate or average daily p95 latency over 7 days is at least 1.5 times the 7 days before. It then stays until the service is back within 1.25 times its last normal week, the one before the warning started. Comparing only with the previous week would drop the warning as soon as there were two bad weeks in a row.
+A warning starts when a service's error rate over 7 days is at least 1.5 times the 7 days before and has risen by at least 0.10 percentage points, or when its average daily p95 is at least 1.5 times the 7 days before. If the earlier error rate was zero, a rise of at least 0.10 percentage points is enough to trigger the error-rate rule. It then stays until the service is back within 1.25 times its last normal week, the one before the warning started. Comparing only with the previous week would drop the warning as soon as there were two bad weeks in a row.
 
 Whole weeks are compared because weekend traffic is about half of weekday traffic and single days are noisy. The rule ignores the filters, apart from the end date, so narrowing the page never hides a warning.
 

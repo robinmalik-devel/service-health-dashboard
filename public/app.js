@@ -46,8 +46,20 @@ function renderAttention() {
   }
   box.replaceChildren(...services.map((s) => {
     const facts = [];
-    if (s.reasons.includes('error_rate')) facts.push(`Error rate is ${percent(s.current.errorRate)}, normally ${percent(s.normal.errorRate)}.`);
-    if (s.reasons.includes('latency')) facts.push(`Average daily p95 latency is ${ms(s.current.avgDailyP95Ms)}, normally ${ms(s.normal.avgDailyP95Ms)}.`);
+    if (s.reasons.includes('error_rate')) {
+      const changePp = s.changes.errorRatePercentagePoints;
+      const direction = changePp >= 0 ? 'up' : 'down';
+      facts.push(`Error rate is ${percent(s.current.errorRate)} (${direction} ${Math.abs(changePp).toFixed(2)} percentage points), normally ${percent(s.normal.errorRate)}.`);
+    }
+    if (s.reasons.includes('latency')) {
+      const changeMs = s.changes.averageDailyP95Ms;
+      const direction = changeMs >= 0 ? 'up' : 'down';
+      const changePct = s.changes.averageDailyP95Percent;
+      const size = changePct === null
+        ? `${Math.abs(changeMs).toFixed(0)} ms`
+        : `${Math.abs(changePct).toFixed(0)}% (${Math.abs(changeMs).toFixed(0)} ms)`;
+      facts.push(`Average daily p95 is ${ms(s.current.avgDailyP95Ms)} (${direction} ${size}), normally ${ms(s.normal.avgDailyP95Ms)}.`);
+    }
     const headline = s.status === 'getting_worse'
       ? `${s.service} ${s.since ? `has been getting worse since ${day(s.since)}` : 'is getting worse'}`
       : `${s.service} is still worse than normal${s.since ? `, since ${day(s.since)}` : ''}`;
@@ -75,7 +87,7 @@ function renderTiles() {
 
   let third;
   if (state.service) {
-    third = make('p95 latency, daily average', 'avgDailyP95Ms', ms);
+    third = make('average daily p95', 'avgDailyP95Ms', ms);
   } else {
     const top = [...services].sort((a, b) => (b.current?.errors ?? 0) - (a.current?.errors ?? 0))[0];
     const share = Math.round((top.current.errors / current.errors) * 100);
@@ -144,7 +156,7 @@ function renderServices() {
   const ordered = [...services].sort((a, b) => (rank(a) === rank(b) ? (b.current?.errorRate ?? 0) - (a.current?.errorRate ?? 0) : rank(a) - rank(b)));
 
   $('services').replaceChildren(
-    el('thead', {}, el('tr', {}, ...['Service', 'Error rate', 'p95 latency', 'Cost', `Week to ${day(warnings.range.to)}`].map((h) => el('th', { scope: 'col', textContent: h })))),
+    el('thead', {}, el('tr', {}, ...['Service', 'Error rate', 'average daily p95', 'Cost', `Week to ${day(warnings.range.to)}`].map((h) => el('th', { scope: 'col', textContent: h })))),
     el('tbody', {}, ...ordered.map((s) => {
       const button = el('button', { type: 'button', textContent: s.service });
       button.addEventListener('click', () => selectService(s.service));
