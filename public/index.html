@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service health</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="page" aria-busy="true">
+    <header>
+      <h1>Service health</h1>
+      <p id="freshness" class="muted">Loading…</p>
+    </header>
+
+    <form id="filters" aria-label="Filters">
+      <label>Dates
+        <select id="range">
+          <option value="7">Last 7 days</option>
+          <option value="14">Last 14 days</option>
+          <option value="all">All days</option>
+          <option value="custom">Choose dates</option>
+        </select>
+      </label>
+      <span id="custom-dates" hidden>
+        <label>From <input type="date" id="from"></label>
+        <label>To <input type="date" id="to"></label>
+      </span>
+      <label>Service
+        <select id="service"><option value="">All services</option></select>
+      </label>
+    </form>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <div id="content" hidden>
+      <section id="attention" aria-live="polite"></section>
+      <section id="tiles" class="tiles" aria-label="Key numbers"></section>
+
+      <section>
+        <h2 id="trend-title"></h2>
+        <p id="trend-note" class="muted"></p>
+        <div id="charts" class="charts"></div>
+        <details>
+          <summary>Show daily numbers</summary>
+          <div class="scroll"><table id="daily"></table></div>
+        </details>
+      </section>
+
+      <section>
+        <h2>All services</h2>
+        <p id="table-note" class="muted"></p>
+        <div class="scroll"><table id="services"></table></div>
+      </section>
+
+      <section>
+        <h2>Fixes made to the data</h2>
+        <p id="fixes-note" class="muted"></p>
+        <ul id="fixes"></ul>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

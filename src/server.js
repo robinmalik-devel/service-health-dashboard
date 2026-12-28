@@ -6,6 +6,14 @@ import { addDays, buildSummary } from './metrics.js';
 
 const DEFAULT_DAYS = 7;
 
+// A fixed list, so no request can reach any other file.
+const PAGE_FILES = {
+  '/': ['index.html', 'text/html'],
+  '/app.js': ['app.js', 'text/javascript'],
+  '/chart.js': ['chart.js', 'text/javascript'],
+  '/style.css': ['style.css', 'text/css'],
+};
+
 class BadRequest extends Error {}
 
 function readDate(params, name) {
@@ -64,8 +72,15 @@ export function createApp(data) {
     };
     try {
       const url = new URL(req.url, 'http://localhost');
-      if (!Object.hasOwn(routes, url.pathname)) return send(404, { error: 'Not found.' });
+      const isPage = Object.hasOwn(PAGE_FILES, url.pathname);
+      if (!isPage && !Object.hasOwn(routes, url.pathname)) return send(404, { error: 'Not found.' });
       if (req.method !== 'GET') return send(405, { error: 'Only GET is supported.' });
+      if (isPage) {
+        const [name, type] = PAGE_FILES[url.pathname];
+        const body = readFileSync(new URL(`../public/${name}`, import.meta.url));
+        res.writeHead(200, { 'content-type': `${type}; charset=utf-8` });
+        return res.end(body);
+      }
       send(200, routes[url.pathname](url.searchParams));
     } catch (error) {
       if (error instanceof BadRequest) return send(400, { error: error.message });

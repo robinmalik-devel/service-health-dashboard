@@ -58,51 +58,56 @@ function badSince(rows) {
 
 const ratio = (now, before) => (now !== null && before ? now / before : null);
 
-export function buildSummary(data, { service = null, from, to }) {
-  const length = daysBetween(from, to);
-  const previousFrom = addDays(from, -length);
+// Compares a date range with the equally long one just before it.
+function comparePeriods(data, from, to) {
+  const previousFrom = addDays(from, -daysBetween(from, to));
   const previousTo = addDays(from, -1);
   // Comparing with a partly missing period would mislead, so then there is no comparison.
   const hasPrevious = previousFrom >= data.dates[0];
-
   const pick = (name, start, end) =>
     data.rows.filter((r) => (!name || r.service === name) && r.date >= start && r.date <= end);
-  const compare = (name) => ({
-    current: summarise(pick(name, from, to)),
-    previous: hasPrevious ? summarise(pick(name, previousFrom, previousTo)) : null,
-  });
+  return {
+    range: { from, to },
+    previousRange: hasPrevious ? { from: previousFrom, to: previousTo } : null,
+    compare: (name) => ({
+      current: summarise(pick(name, from, to)),
+      previous: hasPrevious ? summarise(pick(name, previousFrom, previousTo)) : null,
+    }),
+  };
+}
 
-  const services = data.services.map((name) => {
-    const { current, previous } = compare(name);
+// Always judges whole weeks, whatever range is on screen: single days are too noisy, and
+// comparing Monday with Sunday is unfair. Always covers every service, so that filtering
+// to one cannot hide trouble in another.
+export function findWorsening(data, to) {
+  const { range, previousRange, compare } = comparePeriods(data, addDays(to, -6), to);
+  const services = [];
+  for (const service of previousRange ? data.services : []) {
+    const { current, previous } = compare(service);
     const errorRateRatio = ratio(current?.errorRate ?? null, previous?.errorRate);
     const p95Ratio = ratio(current?.avgDailyP95Ms ?? null, previous?.avgDailyP95Ms);
     const reasons = [];
     if (errorRateRatio >= WORSE_BY) reasons.push('error_rate');
     if (p95Ratio >= WORSE_BY) reasons.push('latency');
-    return {
-      service: name,
-      current,
-      previous,
-      errorRateRatio,
-      p95Ratio,
-      reasons,
-      since: reasons.length ? badSince(pick(name, data.dates[0], to)) : null,
-    };
-  });
-
-  // Always covers every service: filtering to one must not hide trouble in another.
+    if (!reasons.length) continue;
+    const history = data.rows.filter((r) => r.service === service && r.date <= to);
+    services.push({
+      service, reasons, since: badSince(history), errorRateRatio, p95Ratio, current, previous,
+    });
+  }
   const worst = (s) => Math.max(s.errorRateRatio ?? 0, s.p95Ratio ?? 0);
-  const needsAttention = services
-    .filter((s) => s.reasons.length)
-    .sort((a, b) => worst(b) - worst(a))
-    .map((s) => s.service);
+  services.sort((a, b) => worst(b) - worst(a));
+  return { range, previousRange, services };
+}
 
+export function buildSummary(data, { service = null, from, to }) {
+  const { range, previousRange, compare } = comparePeriods(data, from, to);
   return {
     service,
-    range: { from, to },
-    previousRange: hasPrevious ? { from: previousFrom, to: previousTo } : null,
+    range,
+    previousRange,
     totals: compare(service),
-    needsAttention,
-    services,
+    services: data.services.map((name) => ({ service: name, ...compare(name) })),
+    worsening: findWorsening(data, to),
   };
 }

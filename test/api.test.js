@@ -15,6 +15,8 @@ const get = async (path) => {
   return { status: res.status, body: await res.json() };
 };
 
+const flaggedIn = (body) => body.worsening.services.map((s) => s.service);
+
 test('summary defaults to the last 7 days against the 7 before', async () => {
   const { body } = await get('/api/summary');
   assert.deepEqual(body.range, { from: '2026-10-24', to: '2026-10-30' });
@@ -23,8 +25,8 @@ test('summary defaults to the last 7 days against the 7 before', async () => {
 
 test('only search is flagged, starting 21 Oct', async () => {
   const { body } = await get('/api/summary');
-  assert.deepEqual(body.needsAttention, ['search']);
-  const search = body.services.find((s) => s.service === 'search');
+  assert.deepEqual(flaggedIn(body), ['search']);
+  const [search] = body.worsening.services;
   assert.deepEqual(search.reasons, ['error_rate', 'latency']);
   assert.equal(search.since, '2026-10-21');
   assert.equal((search.current.errorRate * 100).toFixed(2), '2.70');
@@ -33,14 +35,14 @@ test('only search is flagged, starting 21 Oct', async () => {
 
 test('nothing is flagged in the healthy week before', async () => {
   const { body } = await get('/api/summary?from=2026-10-08&to=2026-10-14');
-  assert.deepEqual(body.needsAttention, []);
+  assert.deepEqual(flaggedIn(body), []);
 });
 
 test('filtering to one service changes totals but keeps the warning', async () => {
   const { body } = await get('/api/summary?service=ledger');
   const ledger = body.services.find((s) => s.service === 'ledger');
   assert.deepEqual(body.totals.current, ledger.current);
-  assert.deepEqual(body.needsAttention, ['search']);
+  assert.deepEqual(flaggedIn(body), ['search']);
 });
 
 test('no latency figure is given across mixed services', async () => {
@@ -72,4 +74,34 @@ test('bad input gets a 400 with a reason, unknown paths a 404', async () => {
     assert.ok(body.error);
   }
   assert.equal((await get('/nope')).status, 404);
+});
+
+test('replaying each morning: search is first flagged on 24 Oct, nothing else ever is', async () => {
+  const flagged = {};
+  for (let d = 14; d <= 30; d++) {
+    const { body } = await get(`/api/summary?from=2026-10-${String(d - 6).padStart(2, '0')}&to=2026-10-${d}`);
+    if (flaggedIn(body).length) flagged[d] = flaggedIn(body);
+  }
+  assert.deepEqual(flagged, Object.fromEntries([24, 25, 26, 27, 28, 29, 30].map((d) => [d, ['search']])));
+});
+
+test('the page and its files are served', async () => {
+  for (const path of ['/', '/app.js', '/chart.js', '/style.css']) {
+    assert.equal((await fetch(base + path)).status, 200, path);
+  }
+});
+
+// Judging the selected range directly once flagged payments-api from a single noisy day
+// and missed search altogether.
+test('the warning is the same however long the selected range is', async () => {
+  for (const from of ['2026-10-30', '2026-10-28', '2026-10-17', '2026-10-01']) {
+    const { body } = await get(`/api/summary?from=${from}&to=2026-10-30`);
+    assert.deepEqual(flaggedIn(body), ['search'], from);
+  }
+});
+
+test('no verdict without 14 days of history', async () => {
+  const { body } = await get('/api/summary?to=2026-10-13');
+  assert.equal(body.worsening.previousRange, null);
+  assert.deepEqual(flaggedIn(body), []);
 });
