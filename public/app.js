@@ -87,7 +87,7 @@ function renderTiles() {
 
   let third;
   if (state.service) {
-    third = make('average daily p95', 'avgDailyP95Ms', ms);
+    third = make('Average daily p95', 'avgDailyP95Ms', ms);
   } else {
     const top = [...services].sort((a, b) => (b.current?.errors ?? 0) - (a.current?.errors ?? 0))[0];
     const share = Math.round((top.current.errors / current.errors) * 100);
@@ -156,7 +156,7 @@ function renderServices() {
   const ordered = [...services].sort((a, b) => (rank(a) === rank(b) ? (b.current?.errorRate ?? 0) - (a.current?.errorRate ?? 0) : rank(a) - rank(b)));
 
   $('services').replaceChildren(
-    el('thead', {}, el('tr', {}, ...['Service', 'Error rate', 'average daily p95', 'Cost', `Week to ${day(warnings.range.to)}`].map((h) => el('th', { scope: 'col', textContent: h })))),
+    el('thead', {}, el('tr', {}, ...['Service', 'Error rate', 'Average daily p95', 'Cost', `Week to ${day(warnings.range.to)}`].map((h) => el('th', { scope: 'col', textContent: h })))),
     el('tbody', {}, ...ordered.map((s) => {
       const button = el('button', { type: 'button', textContent: s.service });
       button.addEventListener('click', () => selectService(s.service));
